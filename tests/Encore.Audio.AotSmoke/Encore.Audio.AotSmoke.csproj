@@ -4,6 +4,9 @@
     any trim or AOT warning, and runs the native executable. A plain build compiles it with the AOT analyzers on.
   -->
   <PropertyGroup>
+    <!-- Both of the libraries' frameworks: aot_smoke.py publishes and runs each. -->
+    <TargetFramework></TargetFramework>
+    <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
     <PublishAot>true</PublishAot>

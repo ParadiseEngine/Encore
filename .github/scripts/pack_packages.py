@@ -5,11 +5,11 @@ Usage: pack_packages.py <version> <output-directory>     (DOTNET names the dotne
 
 Checks:
 - every packable project under src/ produced exactly one package, and has a row in README.md;
-- every package carries the README and the MIT license expression;
+- every package carries the README and the MIT license expression, and an assembly for each of FRAMEWORKS;
 - Paradise.Encore, the core, declares no dependencies at all: it stays standalone;
 - Paradise.Encore.Sdl depends on Paradise.Encore at exactly this version and on ppy.SDL3-CS;
-- a throwaway consumer of every package at this version restores and builds, with the packages resolvable
-  only from the staging directory (and their own dependencies from nuget.org).
+- a throwaway consumer of every package at this version restores, builds and runs on each of FRAMEWORKS, with
+  the packages resolvable only from the staging directory (and their own dependencies from nuget.org).
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from xml.sax.saxutils import quoteattr
 DOTNET = os.environ.get("DOTNET", "dotnet")
 ROOT = Path(__file__).resolve().parents[2]
 CORE, SDL = "Paradise.Encore", "Paradise.Encore.Sdl"  # package ids; the assemblies stay Encore.Audio and Encore.Audio.Sdl
+FRAMEWORKS = ["net11.0", "net10.0"]  # every packable project's TargetFrameworks
 
 
 def run(*args: str, cwd: Path = ROOT) -> str:
@@ -98,7 +99,7 @@ def verify_consumer(feed: Path, version: str, ids: list[str]) -> None:
         (work / "Consumer.csproj").write_text(f"""<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net11.0</TargetFramework>
+    <TargetFrameworks>{';'.join(FRAMEWORKS)}</TargetFrameworks>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <WarningsAsErrors>$(WarningsAsErrors);NU1603;NU1605</WarningsAsErrors>
@@ -121,7 +122,8 @@ player.Render(buffer);
 System.Console.WriteLine($"{typeof(AudioMixer).Assembly.GetName().Name} {typeof(SdlAudioOutput).Assembly.GetName().Name} {buffer.Length}");
 """, encoding="utf-8")
         run(DOTNET, "build", "-c", "Release", "--nologo", cwd=work)
-        print(run(DOTNET, "run", "-c", "Release", "--no-build", cwd=work).strip())
+        for framework in FRAMEWORKS:
+            print(run(DOTNET, "run", "-c", "Release", "--no-build", "-f", framework, cwd=work).strip())
 
 
 def main() -> None:
@@ -159,8 +161,9 @@ def main() -> None:
             fail(f"{package_id} does not declare the MIT license")
         if text(metadata, "readme") != "README.md" or "README.md" not in files:
             fail(f"{package_id} does not carry README.md")
-        if not any(f.startswith("lib/net11.0/") and f.endswith(".dll") for f in files):
-            fail(f"{package_id} has no lib/net11.0 assembly")
+        for framework in FRAMEWORKS:
+            if not any(f.startswith(f"lib/{framework}/") and f.endswith(".dll") for f in files):
+                fail(f"{package_id} has no lib/{framework} assembly")
 
     if set(packages) != {CORE, SDL}:
         fail(f"Expected the packages {CORE} and {SDL}, found {sorted(packages)}")
