@@ -1,8 +1,8 @@
 # Encore
 
 A .NET audio engine for games (`Encore.Audio`): a 48 kHz stereo mixer for a table of sound effects, a music
-synthesizer that plays songs from several formats, and the device output a host opens to hear them. .NET 11,
-NativeAOT-compatible. MIT licensed (see `LICENSE`).
+synthesizer that plays songs from several formats, and the device output a host opens to hear them. .NET 11 and
+.NET 10, NativeAOT-compatible. MIT licensed (see `LICENSE`).
 
 Two NuGet packages:
 
@@ -132,7 +132,9 @@ The sound table is a version 1 `encore.sound-table` at 48 kHz: `pools` and `soun
 
 ## Build and test
 
-.NET SDK 11.0.100 or a later feature band (`global.json`).
+.NET SDK 11.0.100 or a later feature band (`global.json`). Both libraries also target `net10.0`, for hosts that
+can't move to .NET 11 yet (NativeAOT-LLVM's browser builds exist for .NET 10 only), so the tests, the NativeAOT
+smoke test and the package check run on both frameworks: running the `net10.0` ones needs the .NET 10 runtime.
 
 ```sh
 dotnet build Encore.Audio.slnx -c Release
@@ -145,8 +147,8 @@ SDL_AUDIO_DRIVER=dummy python3 .github/scripts/aot_smoke.py            # publish
 
 Both libraries are NativeAOT- and trim-compatible (`IsAotCompatible`, `IsTrimmable`): no reflection, no
 runtime code generation, JSON read with `Utf8JsonReader`/`JsonDocument`. The analyzers run on every build, and
-warnings are errors. `tests/Encore.Audio.AotSmoke` goes further. CI publishes it with `PublishAot` on Linux,
-Windows and macOS, fails on any trim or AOT warning, and runs the native executable. That run loads a song and
+warnings are errors. `tests/Encore.Audio.AotSmoke` goes further. CI publishes it with `PublishAot` for `net11.0`
+and `net10.0` on Linux, Windows and macOS, fails on any trim or AOT warning, and runs each native executable. That run loads a song and
 a MIDI file, renders music, runs the mixer over a sound table, and lets SDL's native callback pull the mixer
 through the dummy audio driver.
 

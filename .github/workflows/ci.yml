@@ -3,6 +3,7 @@ name: Tests
 # The unit tests need no sound device: the mixer and the music player render into buffers.
 # IsAotCompatible keeps the trim and AOT analyzers on for both libraries; the native-aot job proves it by
 # publishing a NativeAOT executable on each desktop platform and running it (SDL's dummy driver needs no device).
+# Both libraries build for net11.0 and net10.0, and every job here checks both.
 on:
   push:
     branches: [main]
@@ -21,6 +22,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
+          # The .NET 10 runtime too: the net10.0 builds are tested and run.
+          dotnet-version: 10.0.x
       - name: Build
         run: dotnet build Encore.Audio.slnx -c Release
       - name: Unit tests
@@ -42,6 +45,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
+          # The .NET 10 runtime too: the net10.0 builds are tested and run.
+          dotnet-version: 10.0.x
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
