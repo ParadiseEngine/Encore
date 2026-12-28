@@ -148,7 +148,7 @@ SDL_AUDIO_DRIVER=dummy python3 .github/scripts/aot_smoke.py            # publish
 Both libraries are NativeAOT- and trim-compatible (`IsAotCompatible`, `IsTrimmable`): no reflection, no
 runtime code generation, JSON read with `Utf8JsonReader`/`JsonDocument`. The analyzers run on every build, and
 warnings are errors. `tests/Encore.Audio.AotSmoke` goes further. CI publishes it with `PublishAot` for `net11.0`
-and `net10.0` on Linux, Windows and macOS, fails on any trim or AOT warning, and runs each native executable. That run loads a song and
+and `net10.0` on Linux and Windows, and on macOS too before a release, fails on any trim or AOT warning, and runs each native executable. That run loads a song and
 a MIDI file, renders music, runs the mixer over a sound table, and lets SDL's native callback pull the mixer
 through the dummy audio driver.
 
