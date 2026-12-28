@@ -3,13 +3,25 @@ name: Tests
 # The unit tests need no sound device: the mixer and the music player render into buffers.
 # IsAotCompatible keeps the trim and AOT analyzers on for both libraries; the native-aot job proves it by
 # publishing a NativeAOT executable on each desktop platform and running it (SDL's dummy driver needs no device).
+# macOS runs only before a release and in runs started by hand, not on pull requests or pushes to main.
 # Both libraries build for net11.0 and net10.0, and every job here checks both.
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: "Run the NativeAOT check on macOS too"
+        type: boolean
+        default: true
+  # A release (publish-nuget.yml).
   workflow_call:
+    inputs:
+      macos:
+        description: "Run the NativeAOT check on macOS too"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -36,7 +48,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # Pull requests and pushes have no inputs, so they leave macOS out.
+        os: ${{ fromJSON(inputs.macos && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     env:
       SDL_AUDIO_DRIVER: dummy
