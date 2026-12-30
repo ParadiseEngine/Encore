@@ -19,6 +19,7 @@ internal sealed class Sequencer
     private readonly double[] pitches;
     private readonly float[] velocities;
     private readonly int[] instruments;
+    private readonly NoteCurve?[] curves;
     private readonly long loopFrames;
     private readonly ulong seed;
     private readonly Voice[] voices = new Voice[MaxVoices];
@@ -44,6 +45,7 @@ internal sealed class Sequencer
         pitches = new double[notes.Count];
         velocities = new float[notes.Count];
         instruments = new int[notes.Count];
+        curves = new NoteCurve?[notes.Count];
         for (var n = 0; n < notes.Count; n++)
         {
             var note = notes[n];
@@ -52,6 +54,7 @@ internal sealed class Sequencer
             pitches[n] = note.Pitch ?? song.Instruments[note.Instrument].DefaultPitch;
             velocities[n] = note.Velocity;
             instruments[n] = note.Instrument;
+            curves[n] = note.Curve;
         }
 
         buses = new BusState?[song.Effects.Count];
@@ -176,7 +179,7 @@ internal sealed class Sequencer
     private void Trigger(int note, int offset)
     {
         voices[FreeVoice()].Start(plans[instruments[note]], pitches[note], velocities[note], gates[note], offset,
-            Rng.Seed(seed, (ulong)note, (ulong)repetition), order++);
+            Rng.Seed(seed, (ulong)note, (ulong)repetition), order++, curves[note]);
     }
 
     private int FreeVoice()

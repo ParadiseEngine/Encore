@@ -51,6 +51,7 @@ internal sealed class InstrumentPlan
         HasFm = !IsNoise && (instrument.Fm is not null || Moved(ModulationTarget.FmIndex));
         FmRatio = instrument.Fm?.Ratio ?? 1;
         FmIndex = instrument.Fm?.Index ?? 0;
+        Harmonics = [.. instrument.Harmonics.Select(h => (float)h)];
         NoiseMix = IsNoise ? 0 : (float)instrument.Noise;
         Envelope = instrument.Envelope;
         Filters = [.. instrument.Filters.Select((f, i) => new FilterPlan(f, Modulations.Any(m => m.Target == ModulationTarget.Cutoff && m.Filter == i)))];
@@ -95,6 +96,10 @@ internal sealed class InstrumentPlan
     public bool HasFm { get; }
     public double FmRatio { get; }
     public double FmIndex { get; }
+
+    /// <summary>The sine's harmonics from the first; empty is a plain sine.</summary>
+    public float[] Harmonics { get; }
+
     public float NoiseMix { get; }
     public Envelope Envelope { get; }
     public FilterPlan[] Filters { get; }
@@ -147,6 +152,8 @@ internal sealed class Voice
     private float level;
     private int startDelay;
     private long gate;
+    private NoteCurve? curve;
+    private double curveStep, curvePosition;
 
     public bool Active { get; private set; }
 
@@ -164,7 +171,7 @@ internal sealed class Voice
     /// Starts a note <paramref name="delay"/> samples into the next block, holding it <paramref name="gateFrames"/>
     /// samples before its release.
     /// </summary>
-    public void Start(InstrumentPlan instrument, double pitch, float velocity, long gateFrames, int delay, ulong seed, long order)
+    public void Start(InstrumentPlan instrument, double pitch, float velocity, long gateFrames, int delay, ulong seed, long order, NoteCurve? drawn = null)
     {
         plan = instrument;
         Active = true;
@@ -173,6 +180,9 @@ internal sealed class Voice
         level = instrument.Gain * velocity;
         startDelay = delay;
         gate = gateFrames;
+        curve = drawn;
+        curvePosition = 0;
+        curveStep = 1.0 / Math.Max(1, gateFrames);
         noise = new NoiseState(seed);
         for (var k = 0; k < instrument.Unison; k++)
             phases[k] = instrument.Unison == 1 ? 0 : noise.NextUnit();
@@ -238,6 +248,17 @@ internal sealed class Voice
                 }
             }
 
+            // The note's own curve: its pitch moves with the matrix, its loudness in a straight line across the step.
+            float drawn = 1, drawnStep = 0;
+            if (curve is not null)
+            {
+                var next = Math.Min(1, curvePosition + curveStep * count);
+                semitones += Along(curve.PitchPoints, curvePosition, 0);
+                drawn = (float)Along(curve.LoudnessPoints, curvePosition, 1);
+                drawnStep = ((float)Along(curve.LoudnessPoints, next, 1) - drawn) / count;
+                curvePosition = next;
+            }
+
             var increment = (semitones == 0 ? frequency : frequency * Math.Pow(2, semitones / 12)) / Dsp.SampleRate;
             double modulatorIncrement = 0, deviation = 0;
             if (p.HasFm)
@@ -282,7 +303,7 @@ internal sealed class Voice
                     step = Math.Clamp(step, -MaxIncrement, MaxIncrement);
                     if (p.Unison == 1)
                     {
-                        l = Oscillator.Sample(p.Waveform, phases[0], step, width);
+                        l = Oscillate(p, phases[0], step, width);
                         phases[0] = Dsp.Wrap(phases[0] + step);
                     }
                     else
@@ -291,7 +312,7 @@ internal sealed class Voice
                         for (var k = 0; k < p.Unison; k++)
                         {
                             var unisonStep = step * p.UnisonRatio[k];
-                            var x = Oscillator.Sample(p.Waveform, phases[k], unisonStep, width);
+                            var x = Oscillate(p, phases[k], unisonStep, width);
                             phases[k] = Dsp.Wrap(phases[k] + unisonStep);
                             l += x * p.UnisonLeft[k];
                             r += x * p.UnisonRight[k];
@@ -344,7 +365,8 @@ internal sealed class Voice
                     else r = l;
                 }
 
-                var envelope = (float)amplitude.Next() * gain;
+                var envelope = (float)amplitude.Next() * gain * drawn;
+                drawn += drawnStep;
                 left[i] = l * envelope * p.PanLeft;
                 right[i] = r * envelope * p.PanRight;
             }
@@ -358,6 +380,26 @@ internal sealed class Voice
             }
         }
         return true;
+    }
+
+    private static float Oscillate(InstrumentPlan plan, double phase, double step, double width)
+    {
+        var harmonics = plan.Harmonics;
+        if (harmonics.Length == 0) return Oscillator.Sample(plan.Waveform, phase, step, width);
+        var sum = 0f;
+        var rate = Math.Abs(step);
+        for (var h = 0; h < harmonics.Length && rate * (h + 1) <= MaxIncrement; h++)
+            sum += harmonics[h] * SineTable.Sin(Dsp.Wrap(phase * (h + 1)));
+        return sum;
+    }
+
+    /// <summary>The line through <paramref name="points"/> at <paramref name="position"/>, 0 (the first) to 1 (the last).</summary>
+    private static double Along(double[] points, double position, double none)
+    {
+        if (points.Length == 0) return none;
+        var x = position * (points.Length - 1);
+        var i = (int)x;
+        return i + 1 < points.Length ? double.Lerp(points[i], points[i + 1], x - i) : points[^1];
     }
 
     /// <summary>An LFO's value, −1 to 1, at <paramref name="phase"/>; every shape starts at its zero crossing but the saw, which starts at −1.</summary>

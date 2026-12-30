@@ -130,6 +130,13 @@ public sealed record Instrument
 
     public Fm? Fm { get; init; }
 
+    /// <summary>
+    /// The levels of a <see cref="Waveform.Sine"/>'s harmonics, the note's own frequency first, up to
+    /// <see cref="Song.MaxHarmonics"/>; empty is that frequency alone, at 1. They add up as they are, so a voice peaks
+    /// near gain × velocity × their sum. Harmonics too high to hear without aliasing are left out as the note plays.
+    /// </summary>
+    public IReadOnlyList<double> Harmonics { get; init; } = [];
+
     /// <summary>White noise blended into an oscillator, 0 to 1.</summary>
     public double Noise { get; init; }
 
@@ -187,7 +194,62 @@ public sealed record EffectBus
 /// <see cref="Instrument.DefaultPitch"/>) and <paramref name="Velocity"/> (0 to 1), on the song's instrument
 /// number <paramref name="Instrument"/>.
 /// </summary>
-public readonly record struct Note(double Start, double Duration, double? Pitch, float Velocity, int Instrument);
+public readonly record struct Note(double Start, double Duration, double? Pitch, float Velocity, int Instrument)
+{
+    /// <summary>How its pitch and loudness move while it is held, on top of the instrument's own envelope and modulations; null is not at all.</summary>
+    public NoteCurve? Curve { get; init; }
+}
+
+/// <summary>
+/// A pitch and a loudness drawn over one note, as a sliding whistle or a bird's syllable needs. Each is a line through
+/// points at even steps from the note's start to its end (<see cref="Note.Duration"/>); a release holds the last point.
+/// The two may have different numbers of points, and either may be empty, which leaves it alone.
+/// </summary>
+public sealed class NoteCurve : IEquatable<NoteCurve>
+{
+    /// <param name="pitch">Semitones from the note's pitch, −120 to 120.</param>
+    /// <param name="loudness">Shares of the note's level, 0 to 1.</param>
+    /// <exception cref="ArgumentException">There are too many points, or one is out of its range.</exception>
+    public NoteCurve(IEnumerable<double> pitch, IEnumerable<double> loudness)
+    {
+        ArgumentNullException.ThrowIfNull(pitch);
+        ArgumentNullException.ThrowIfNull(loudness);
+        double[] pitchArray = [.. pitch], loudnessArray = [.. loudness];
+        if (pitchArray.Length > Song.MaxCurvePoints || loudnessArray.Length > Song.MaxCurvePoints)
+            throw new ArgumentException($"A note's curve has at most {Song.MaxCurvePoints} points.");
+        if (!Array.TrueForAll(pitchArray, x => x is >= -120 and <= 120))
+            throw new ArgumentException("A curve's pitch lies in [-120, 120] semitones.", nameof(pitch));
+        if (!Array.TrueForAll(loudnessArray, x => x is >= 0 and <= 1))
+            throw new ArgumentException("A curve's loudness lies in [0, 1].", nameof(loudness));
+        PitchPoints = pitchArray;
+        LoudnessPoints = loudnessArray;
+        Pitch = Array.AsReadOnly(pitchArray);
+        Loudness = Array.AsReadOnly(loudnessArray);
+    }
+
+    public IReadOnlyList<double> Pitch { get; }
+
+    public IReadOnlyList<double> Loudness { get; }
+
+    internal double[] PitchPoints { get; }
+
+    internal double[] LoudnessPoints { get; }
+
+    /// <summary>Whether <paramref name="other"/> draws the same points, as notes are compared by what they hold.</summary>
+    public bool Equals(NoteCurve? other) =>
+        other is not null && PitchPoints.AsSpan().SequenceEqual(other.PitchPoints) && LoudnessPoints.AsSpan().SequenceEqual(other.LoudnessPoints);
+
+    public override bool Equals(object? obj) => Equals(obj as NoteCurve);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(PitchPoints.Length);
+        foreach (var x in PitchPoints) hash.Add(x);
+        foreach (var x in LoudnessPoints) hash.Add(x);
+        return hash.ToHashCode();
+    }
+}
 
 /// <summary>
 /// A piece of music as the player plays it, whatever format it came from (see <see cref="Formats.MusicFormats"/>):
@@ -199,6 +261,8 @@ public sealed class Song
     public const int MaxUnison = 16;
     public const int MaxFilters = 4;
     public const int MaxModulations = 8;
+    public const int MaxHarmonics = 64;
+    public const int MaxCurvePoints = 65_536;
     public const double MaxDelaySeconds = 4;
     public const double MaxLength = 24 * 3600;
 
@@ -284,6 +348,10 @@ public sealed class Song
         }
         if (instrument.Fm is { } fm)
             Require(fm.Ratio is > 0 and <= 64 && fm.Index is >= 0 and <= 100, "FM's ratio lies in (0, 64] and its index in [0, 100].");
+        ArgumentNullException.ThrowIfNull(instrument.Harmonics);
+        Require(instrument.Harmonics.Count <= MaxHarmonics, $"An instrument has at most {MaxHarmonics} harmonics.");
+        Require(instrument.Harmonics.Count == 0 || instrument.Waveform == Waveform.Sine, "Only a sine has harmonics.");
+        Require(instrument.Harmonics.All(NonNegative), "A harmonic's level is finite and not negative.");
         Require(instrument.Noise is >= 0 and <= 1, "An instrument's noise lies in [0, 1].");
         Validate(instrument.Envelope);
         ArgumentNullException.ThrowIfNull(instrument.Filters);
