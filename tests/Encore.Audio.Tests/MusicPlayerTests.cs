@@ -55,13 +55,14 @@ public sealed class MusicPlayerTests
                 Modulations = [Wobble(ModulationTarget.PulseWidth, 0.2, 2), Wobble(ModulationTarget.Pitch, 0.2, 5)], Sends = new Sends(0) { Delay = 0.2 },
             },
             new() { Part = ScorePart.Melody, Waveform = Waveform.Square, Gain = 0.1, Envelope = Envelope.Held, Sends = new Sends(1) { Dry = 0.5, Reverb = 0.5 } },
+            new() { Part = ScorePart.Melody, Waveform = Waveform.Sine, Harmonics = [1, 0.3, 0, 0.1], Gain = 0.1, Unison = new Unison(2, 0.1, 0.5) },
         ];
         EffectBus[] effects = [new() { DelaySeconds = 0.12, DelayFeedback = 0.6 }, new() { ReverbSeconds = 3, ReverbSize = 1, DelaySeconds = 0.3 }];
         var notes = new List<Note>();
         for (var i = 0; i < instruments.Length; i++)
         {
             notes.Add(new Note(i * length / instruments.Length, length * 0.3, 48 + i * 3, 1, i));
-            notes.Add(new Note(length * 0.95, length * 0.2, 55 + i, 0.8f, i)); // rings across the seam
+            notes.Add(new Note(length * 0.95, length * 0.2, 55 + i, 0.8f, i) { Curve = new NoteCurve([0, 7, -2.5], [0.2, 1, 0.6, 0.9]) }); // rings across the seam
         }
         return new Song(instruments, notes, length, effects, seed: 1234);
     }
@@ -305,6 +306,93 @@ public sealed class MusicPlayerTests
         await Assert.That(() => arranged.Arrange([1, 1], 0)).Throws<ArgumentException>();
         await Assert.That(() => arranged.Arrange([1, 1, 1, 1, 1, 1, 1, 2], 0)).Throws<ArgumentException>();
         await Assert.That(() => arranged.Arrange(gains, -1)).Throws<ArgumentException>();
+    }
+
+    /// <summary>One second of a sine at MIDI 69 (440 Hz) held at full level, with a curve drawn on it; the left channel.</summary>
+    private static float[] Drawn(NoteCurve? curve, params double[] harmonics)
+    {
+        var instrument = new Instrument { Waveform = Waveform.Sine, Harmonics = harmonics, Envelope = new Envelope(0, 0, 1, 0.002) };
+        var player = new MusicPlayer(new Song([instrument], [new Note(0, 1, 69, 1, 0) { Curve = curve }], 1.1));
+        player.Play(loop: false);
+        var stereo = Render(player, Rate);
+        return [.. Enumerable.Range(0, Rate).Select(i => stereo[2 * i])];
+    }
+
+    /// <summary>The frequency around <paramref name="seconds"/>, from the upward zero crossings of a tenth of a second.</summary>
+    private static double FrequencyAt(float[] samples, double seconds)
+    {
+        int from = (int)((seconds - 0.05) * Rate), to = (int)((seconds + 0.05) * Rate), crossings = 0;
+        double first = 0, last = 0;
+        for (var i = from + 1; i < to; i++)
+        {
+            if (samples[i - 1] >= 0 || samples[i] < 0) continue;
+            last = i - samples[i] / (double)(samples[i] - samples[i - 1]);
+            if (crossings++ == 0) first = last;
+        }
+        return (crossings - 1) * Rate / (last - first);
+    }
+
+    [Test]
+    public async Task ACurveDrawsTheNotesPitch()
+    {
+        // Up an octave in the first half and back in the second: half an octave up at the quarters.
+        var samples = Drawn(new NoteCurve([0, 12, 0], []));
+        await Assert.That(FrequencyAt(samples, 0.25)).IsBetween(440 * Math.Sqrt(2) * 0.99, 440 * Math.Sqrt(2) * 1.01);
+        await Assert.That(FrequencyAt(samples, 0.5)).IsBetween(440 * 1.9, 440 * 2.0);
+        await Assert.That(FrequencyAt(samples, 0.75)).IsBetween(440 * Math.Sqrt(2) * 0.99, 440 * Math.Sqrt(2) * 1.01);
+        // Nothing drawn, or a flat line, is the note itself.
+        await Assert.That(Drawn(new NoteCurve([], [])).SequenceEqual(Drawn(null))).IsTrue();
+        await Assert.That(FrequencyAt(Drawn(new NoteCurve([-12], [])), 0.5)).IsBetween(219.5, 220.5);
+    }
+
+    [Test]
+    public async Task ACurveDrawsTheNotesLoudnessWithoutSteps()
+    {
+        double Level(float[] samples, double seconds) => Rms(samples.AsSpan((int)((seconds - 0.01) * Rate), Rate / 50)) * Math.Sqrt(2);
+        var samples = Drawn(new NoteCurve([], [0, 1, 0]));
+        await Assert.That(Level(samples, 0.25)).IsBetween(0.47, 0.53);
+        await Assert.That(Level(samples, 0.5)).IsGreaterThan(0.95);
+        await Assert.That(Level(samples, 0.9)).IsBetween(0.17, 0.23);
+        // A straight ramp is the plain sine times a line, to within a float's rounding: no staircase at the control rate.
+        var plain = Drawn(null);
+        var ramp = Drawn(new NoteCurve([], [0, 1]));
+        var largest = Enumerable.Range(0, Rate).Max(i => Math.Abs(ramp[i] - plain[i] * (i / (double)Rate)));
+        await Assert.That(largest).IsLessThan(1e-4);
+    }
+
+    [Test]
+    public async Task HarmonicsAddOvertonesAndStopShortOfAliasing()
+    {
+        double Share(float[] samples, double frequency)
+        {
+            double real = 0, imaginary = 0;
+            for (var i = 0; i < Rate; i++)
+            {
+                real += samples[i] * Math.Cos(2 * Math.PI * frequency * i / Rate);
+                imaginary += samples[i] * Math.Sin(2 * Math.PI * frequency * i / Rate);
+            }
+            return 2 * Math.Sqrt(real * real + imaginary * imaginary) / Rate;
+        }
+        var samples = Drawn(null, 0.5, 0, 0.25);
+        await Assert.That(Share(samples, 440)).IsBetween(0.49, 0.51);
+        await Assert.That(Share(samples, 880)).IsLessThan(0.001);
+        await Assert.That(Share(samples, 1320)).IsBetween(0.24, 0.26);
+        // Five octaves up, the second harmonic (28 kHz) would fold back to 19.8 kHz.
+        var high = Drawn(new NoteCurve([60], []), 0.5, 0.5);
+        await Assert.That(Share(high, 14_080)).IsBetween(0.49, 0.51);
+        await Assert.That(Share(high, Rate - 28_160)).IsLessThan(0.001);
+    }
+
+    [Test]
+    public async Task CurvesAndHarmonicsRefuseWhatTheyCannotPlay()
+    {
+        await Assert.That(() => new NoteCurve([121], [])).Throws<ArgumentException>();
+        await Assert.That(() => new NoteCurve([double.NaN], [])).Throws<ArgumentException>();
+        await Assert.That(() => new NoteCurve([], [1.1])).Throws<ArgumentException>();
+        await Assert.That(() => new NoteCurve(new double[Song.MaxCurvePoints + 1], [])).Throws<ArgumentException>();
+        await Assert.That(() => new Song([new Instrument { Waveform = Waveform.Square, Harmonics = [1] }], [], 1)).Throws<ArgumentException>();
+        await Assert.That(() => new Song([new Instrument { Waveform = Waveform.Sine, Harmonics = [-1] }], [], 1)).Throws<ArgumentException>();
+        await Assert.That(() => new Song([new Instrument { Waveform = Waveform.Sine, Harmonics = new double[Song.MaxHarmonics + 1] }], [], 1)).Throws<ArgumentException>();
     }
 
     [Test]

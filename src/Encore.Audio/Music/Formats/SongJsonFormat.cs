@@ -24,13 +24,14 @@ namespace Encore.Audio.Music.Formats;
 ///     "filters": [ { "mode": "lowpass", "cutoff": 500, "resonance": 2 } ],
 ///     "modulations": [ { "target": "cutoff", "filter": 0, "amount": 2, "envelope": { "decay": 0.15, "sustain": 0 } } ],
 ///     "sends": { "bus": 0, "reverb": 0.2 } } ],
-///   "notes": [ [0, 0.5, 0, 36, 0.9] ]   // [beat, beats, instrument, pitch (MIDI, or null), velocity]
+///   "notes": [ [0, 0.5, 0, 36, 0.9],    // [beat, beats, instrument, pitch (MIDI, or null), velocity, curve]
+///              [1, 0.5, 0, 36, 0.9, { "pitch": [0, 5, 3], "loudness": [0, 1, 0.4, 0] }] ]
 /// }
 /// </code>
 /// Every instrument property is optional, named as on <see cref="Instrument"/> in camelCase: <c>name</c>,
 /// <c>part</c>, <c>wave</c> (sine, triangle, sawtooth, square, pulse, white, pink, brown), <c>pulseWidth</c>,
 /// <c>unison</c> (<c>voices</c>, <c>detune</c>, <c>spread</c>), <c>fm</c> (<c>ratio</c>, <c>index</c>),
-/// <c>noise</c>, <c>envelope</c>, <c>filters</c> (each <c>mode</c> lowpass, highpass or bandpass,
+/// <c>harmonics</c> (a sine's, an array of levels from the first), <c>noise</c>, <c>envelope</c>, <c>filters</c> (each <c>mode</c> lowpass, highpass or bandpass,
 /// <c>cutoff</c>, <c>resonance</c>, <c>steep</c>), <c>drive</c>, <c>phaser</c> (<c>rate</c>, <c>depth</c>,
 /// <c>center</c>, <c>sweep</c>), <c>modulations</c> (each <c>target</c> pitch, cutoff, amplitude, pulseWidth
 /// or fmIndex, <c>amount</c>, <c>filter</c> for a cutoff, and either <c>lfo</c> (<c>rate</c>, <c>shape</c>
@@ -38,7 +39,9 @@ namespace Encore.Audio.Music.Formats;
 /// (<c>bus</c>, <c>dry</c>, <c>reverb</c>, <c>delay</c>) and <c>defaultPitch</c>. Envelope times, rates and
 /// frequencies are in seconds and hertz, not beats; an envelope's missing fields are the default envelope's
 /// (attack 0.005, decay 0, sustain 1, release 0.05). A note's pitch and velocity may be left off (the
-/// instrument's default pitch, velocity 1). Unknown and repeated properties are errors.
+/// instrument's default pitch, velocity 1). A note's curve (<see cref="NoteCurve"/>) has <c>pitch</c>, in
+/// semitones from the note's, and <c>loudness</c>, 0 to 1, each points at even steps over the note; either may be
+/// left off. Unknown and repeated properties are errors.
 /// </remarks>
 public sealed class SongJsonFormat : IMusicFormat
 {
@@ -111,7 +114,7 @@ public sealed class SongJsonFormat : IMusicFormat
         AppendList(text, "effects", song.Effects.Select(WriteBus).ToList(), last: false);
         AppendList(text, "instruments", song.Instruments.Select(WriteInstrument).ToList(), last: false);
         AppendList(text, "notes", song.Notes.Select(n =>
-            $"[{F(n.Start)}, {F(n.Duration)}, {n.Instrument}, {(n.Pitch is { } pitch ? F(pitch) : "null")}, {n.Velocity.ToString("R", CultureInfo.InvariantCulture)}]").ToList(), last: true);
+            $"[{F(n.Start)}, {F(n.Duration)}, {n.Instrument}, {(n.Pitch is { } pitch ? F(pitch) : "null")}, {n.Velocity.ToString("R", CultureInfo.InvariantCulture)}{WriteCurve(n.Curve)}]").ToList(), last: true);
         text.Append("}\n");
         return text.ToString();
     }
@@ -183,6 +186,7 @@ public sealed class SongJsonFormat : IMusicFormat
             s.Done();
         }
 
+        var harmonics = json.OptionalArray("harmonics") is { } levels ? Numbers(levels, $"{json.Where}: its harmonics") : [];
         var filters = new List<Filter>();
         if (json.OptionalArray("filters") is { } filterArray)
             foreach (var element in filterArray.EnumerateArray())
@@ -200,6 +204,7 @@ public sealed class SongJsonFormat : IMusicFormat
             PulseWidth = json.Number("pulseWidth", d.PulseWidth),
             Unison = unison,
             Fm = fm,
+            Harmonics = harmonics,
             Noise = json.Number("noise", d.Noise),
             Envelope = ReadEnvelope(json, "envelope") ?? d.Envelope,
             Filters = filters,
@@ -267,8 +272,8 @@ public sealed class SongJsonFormat : IMusicFormat
     private static Note ReadNote(JsonElement element, int index, double beat)
     {
         var where = $"Note {index}";
-        if (element.ValueKind != JsonValueKind.Array || element.GetArrayLength() is < 3 or > 5)
-            throw Json.Invalid($"{where} must be an array [beat, beats, instrument, pitch?, velocity?].");
+        if (element.ValueKind != JsonValueKind.Array || element.GetArrayLength() is < 3 or > 6)
+            throw Json.Invalid($"{where} must be an array [beat, beats, instrument, pitch?, velocity?, curve?].");
         double Number(int at, string name)
         {
             var value = element[at];
@@ -281,8 +286,53 @@ public sealed class SongJsonFormat : IMusicFormat
             throw Json.Invalid($"{where}: its instrument must be a whole number.");
         double? pitch = count > 3 && element[3].ValueKind != JsonValueKind.Null ? Number(3, "pitch") : null;
         var velocity = count > 4 ? Number(4, "velocity") : 1;
-        return new Note(Number(0, "beat") * beat, Number(1, "length") * beat, pitch, (float)velocity, instrument);
+        return new Note(Number(0, "beat") * beat, Number(1, "length") * beat, pitch, (float)velocity, instrument)
+        {
+            Curve = count > 5 ? ReadCurve(element[5], where) : null,
+        };
     }
+
+    private static NoteCurve ReadCurve(JsonElement element, string where)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+            throw Json.Invalid($"{where}: its curve must be an object.");
+        var json = new JsonObject(element, $"{where} curve");
+        double[] Points(string name) => json.OptionalArray(name) is { } points ? Numbers(points, $"{json.Where}: its {name}") : [];
+        double[] pitch = Points("pitch"), loudness = Points("loudness");
+        json.Done();
+        try
+        {
+            return new NoteCurve(pitch, loudness);
+        }
+        catch (ArgumentException exception)
+        {
+            throw new InvalidDataException($"{where}: {exception.Message}", exception);
+        }
+    }
+
+    private static double[] Numbers(JsonElement array, string where)
+    {
+        var numbers = new double[array.GetArrayLength()];
+        var i = 0;
+        foreach (var element in array.EnumerateArray())
+        {
+            if (element.ValueKind != JsonValueKind.Number || !element.TryGetDouble(out var number) || !double.IsFinite(number))
+                throw Json.Invalid($"{where} must be finite numbers.");
+            numbers[i++] = number;
+        }
+        return numbers;
+    }
+
+    private static string WriteCurve(NoteCurve? curve)
+    {
+        if (curve is null) return "";
+        var o = new Fields();
+        if (curve.Pitch.Count > 0) o.Raw("pitch", Numbers(curve.Pitch));
+        if (curve.Loudness.Count > 0) o.Raw("loudness", Numbers(curve.Loudness));
+        return ", " + o.Inline();
+    }
+
+    private static string Numbers(IEnumerable<double> values) => "[" + string.Join(", ", values.Select(F)) + "]";
 
     private static string WriteBus(EffectBus bus)
     {
@@ -307,6 +357,7 @@ public sealed class SongJsonFormat : IMusicFormat
         if (instrument.Unison is { } unison)
             o.Raw("unison", $"{{\"voices\": {unison.Voices}, \"detune\": {F(unison.Detune)}, \"spread\": {F(unison.Spread)}}}");
         if (instrument.Fm is { } fm) o.Raw("fm", $"{{\"ratio\": {F(fm.Ratio)}, \"index\": {F(fm.Index)}}}");
+        if (instrument.Harmonics.Count > 0) o.Raw("harmonics", Numbers(instrument.Harmonics));
         o.Number("noise", instrument.Noise, d.Noise);
         if (instrument.Envelope != d.Envelope) o.Raw("envelope", WriteEnvelope(instrument.Envelope));
         if (instrument.Filters.Count > 0) o.Raw("filters", "[" + string.Join(", ", instrument.Filters.Select(WriteFilter)) + "]");

@@ -45,6 +45,7 @@ Every note of a song plays on a voice of its `Instrument`, built from sections:
 
 - **source:** an oscillator (sine, triangle, band-limited sawtooth, square or pulse), optionally a detuned and
   spread `Unison` stack and sine `Fm`, with white noise blended in; or a noise (white, pink, brown);
+- **harmonics:** a sine's overtones, up to 64 levels, left out where they would alias;
 - **filters:** up to four resonant state-variable filters (lowpass, highpass, bandpass; 12 or 24 dB an octave);
 - **colour:** soft-clipping drive and a four-stage `Phaser`;
 - **amplitude:** an ADSR `Envelope` and constant-power pan;
@@ -53,6 +54,13 @@ Every note of a song plays on a voice of its `Instrument`, built from sections:
 - **`Modulations`:** a matrix of up to eight routes, each an `Lfo` (sine, triangle, square, saw) or an
   `Envelope` moving the pitch (semitones), a filter's cutoff (octaves), the loudness, the pulse width or the
   FM index. Vibrato, tremolo, drum pitch drops, filter sweeps and FM envelopes are all routes.
+
+A note can also carry a `NoteCurve`: its own pitch (in semitones) and loudness, drawn through points at even steps
+over the note, for what envelopes and LFOs can't follow, such as a slide, a sung line or a bird's syllable:
+
+```csharp
+var whistle = new Note(0, 0.4, 96, 1, 0) { Curve = new NoteCurve(pitch: [0, -3, 4, 9], loudness: [0, 0.6, 1, 0]) };
+```
 
 Voices are pooled (128; the quietest releasing voice, or else the oldest, makes way), rendering runs fixed
 64-frame blocks and never allocates, and the same song always renders the same samples: noises and unison

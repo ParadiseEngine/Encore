@@ -91,6 +91,11 @@ public sealed class FormatTests
     [Arguments("""{"format":"encore.song","version":1,"bpm":120,"length":4,"instruments":[{"modulations":[{"target":"volume","amount":1,"lfo":{"rate":1}}]}],"notes":[]}""")]
     [Arguments("""{"format":"encore.song","version":1,"bpm":120,"length":4,"instruments":[{"modulations":[{"target":"cutoff","amount":1,"lfo":{"rate":1}}]}],"notes":[]}""")]
     [Arguments("""{"format":"encore.song","version":1,"bpm":120,"length":4,"instruments":[{"unison":{"detune":1}}],"notes":[]}""")]
+    [Arguments("""{"format":"encore.song","version":1,"bpm":120,"length":4,"instruments":[{}],"notes":[[0,1,0,60,1,[0,1]]]}""")]
+    [Arguments("""{"format":"encore.song","version":1,"bpm":120,"length":4,"instruments":[{}],"notes":[[0,1,0,60,1,{"volume":[1]}]]}""")]
+    [Arguments("""{"format":"encore.song","version":1,"bpm":120,"length":4,"instruments":[{}],"notes":[[0,1,0,60,1,{"loudness":[2]}]]}""")]
+    [Arguments("""{"format":"encore.song","version":1,"bpm":120,"length":4,"instruments":[{}],"notes":[[0,1,0,60,1,{"pitch":["a"]}]]}""")]
+    [Arguments("""{"format":"encore.song","version":1,"bpm":120,"length":4,"instruments":[{"harmonics":[1]}],"notes":[]}""")]
     public async Task TheSongFormatRefusesMistakes(string json)
     {
         await Assert.That(() => Read(json)).Throws<InvalidDataException>();
